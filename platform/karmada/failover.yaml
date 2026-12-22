@@ -1,0 +1,13 @@
+# Since version 1.14 Karmada only marks a failed cluster as not ready. This policy adds the taint that
+# makes it move workloads, and removes the taint when the cluster is back.
+apiVersion: policy.karmada.io/v1alpha1
+kind: ClusterTaintPolicy
+metadata:
+  name: cluster-down
+spec:
+  addOnConditions:
+    - {conditionType: Ready, operator: NotIn, statusValues: ["True"]}
+  removeOnConditions:
+    - {conditionType: Ready, operator: In, statusValues: ["True"]}
+  taints:
+    - {key: cluster-down, effect: NoExecute}

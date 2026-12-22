@@ -1,0 +1,67 @@
+# One service that uses config, a secret, a disruption budget and autoscaling
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: shop, namespace: tenant-demo}
+data:
+  greeting: hello
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: shop, namespace: tenant-demo}
+stringData:
+  token: demo-only-not-a-real-secret
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  namespace: tenant-demo
+  labels: {app: shop}
+spec:
+  replicas: 4
+  selector:
+    matchLabels: {app: shop}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: shop, tenant: demo}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          env:
+            - {name: PODINFO_UI_MESSAGE, value: v1}    # the rolling update changes this to v2
+          ports: [{name: http, containerPort: 9898}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 3}
+          # Keep serving for a moment after being told to stop, so no call is lost
+          lifecycle: {preStop: {exec: {command: [sleep, "5"]}}}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: secret, mountPath: /secret}
+          resources:
+            requests: {cpu: 20m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+      volumes:
+        - {name: config, configMap: {name: shop}}
+        - {name: secret, secret: {secretName: shop}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  namespace: tenant-demo
+  labels:
+    app: shop
+    istio.io/global: "true"
+spec:
+  selector: {app: shop}
+  ports: [{name: http, port: 80, targetPort: http, appProtocol: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: shop, namespace: tenant-demo}
+spec:
+  minAvailable: 1    # counted per cluster, so member1 can spare some of its 3 and member2 cannot spare its 1
+  selector:
+    matchLabels: {app: shop}

@@ -1,0 +1,105 @@
+# Rules for every namespace that carries a "tenant" label. Applied to Karmada, which copies
+# them to all clusters. Kyverno also applies each rule to Deployments, Jobs and so on.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-no-host-access
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions: [{key: tenant, operator: Exists}]
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], resources: [pods, pods/ephemeralcontainers], operations: [CREATE, UPDATE]}
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])
+  validations:
+    - message: Privileged containers are not allowed in tenant namespaces.
+      expression: >-
+        variables.containers.all(c, c.?securityContext.?privileged.orValue(false) == false)
+    - message: Tenant containers may not add capabilities beyond the usual ones.
+      # The list from the Kubernetes "baseline" pod security standard
+      expression: >-
+        variables.containers.all(c, c.?securityContext.?capabilities.?add.orValue([]).all(x, x in
+        ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE',
+        'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT']))
+    - message: Tenant containers may not take a port on the host.
+      expression: >-
+        variables.containers.all(c, c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+    - message: Tenant pods may not use the host's network, processes, IPC or files.
+      expression: >-
+        object.spec.?hostNetwork.orValue(false) == false &&
+        object.spec.?hostPID.orValue(false) == false &&
+        object.spec.?hostIPC.orValue(false) == false &&
+        object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-require-limits
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions: [{key: tenant, operator: Exists}]
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], resources: [pods], operations: [CREATE, UPDATE]}
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([])
+  validations:
+    - message: Every container in a tenant namespace needs a CPU and a memory limit above 0.
+      # A limit of 0 means no limit, and would not count towards the quota either
+      expression: >-
+        variables.containers.all(c,
+          quantity(string(c.?resources.?limits.?cpu.orValue('0'))).isGreaterThan(quantity('0')) &&
+          quantity(string(c.?resources.?limits.?memory.orValue('0'))).isGreaterThan(quantity('0')))
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-require-label
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions: [{key: tenant, operator: Exists}]
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], resources: [pods], operations: [CREATE, UPDATE]}
+  validations:
+    - message: Pods need a "tenant" label that matches their namespace's.
+      expression: >-
+        object.metadata.?labels[?'tenant'].orValue('') == namespaceObject.metadata.labels['tenant']
+---
+# An external IP lets a Service take over traffic meant for another address
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-no-external-ips
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions: [{key: tenant, operator: Exists}]
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], resources: [services], operations: [CREATE, UPDATE]}
+  validations:
+    - message: Services in tenant namespaces may not set externalIPs.
+      expression: >-
+        object.spec.?externalIPs.orValue([]).size() == 0
+---
+apiVersion: policy.karmada.io/v1alpha1
+kind: ClusterPropagationPolicy
+metadata:
+  name: kyverno-rules
+spec:
+  resourceSelectors:
+    - {apiVersion: policies.kyverno.io/v1, kind: ValidatingPolicy}
+  placement:
+    # Never removed from a cluster, also not while it is down. Otherwise it would come back without rules.
+    clusterTolerations: [{operator: Exists}]
+    clusterAffinity:
+      clusterNames: [member1, member2]

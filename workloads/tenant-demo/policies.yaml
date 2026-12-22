@@ -1,0 +1,36 @@
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: divided, namespace: tenant-demo}
+spec:
+  propagateDeps: true    # brings the ConfigMap and Secret that shop mounts
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment, name: shop}
+    - {apiVersion: batch/v1, kind: Job, name: count}
+  failover: {cluster: {purgeMode: Gracefully}}
+  placement:
+    clusterAffinity:
+      clusterNames: [member1, member2]
+    replicaScheduling:
+      replicaSchedulingType: Divided
+      replicaDivisionPreference: Weighted
+      weightPreference:
+        staticWeightList:
+          - targetCluster: {clusterNames: [member1]}
+            weight: 7
+          - targetCluster: {clusterNames: [member2]}
+            weight: 3
+---
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: copied, namespace: tenant-demo}
+spec:
+  resourceSelectors:
+    - {apiVersion: v1, kind: Service}
+    - {apiVersion: policy/v1, kind: PodDisruptionBudget}
+    - {apiVersion: batch/v1, kind: CronJob}
+    - {apiVersion: apps/v1, kind: StatefulSet}
+    - {apiVersion: apps/v1, kind: DaemonSet}
+  placement:
+    clusterTolerations: [{operator: Exists}]
+    clusterAffinity:
+      clusterNames: [member1, member2]

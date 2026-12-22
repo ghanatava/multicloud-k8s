@@ -1,0 +1,38 @@
+# Tenant B runs its own web on each cluster, shared across both like api is for tenant A.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: tenant-b
+  labels: {app: web}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web, tenant: b}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          env:
+            - name: PODINFO_UI_MESSAGE
+              value: unknown
+          ports: [{name: http, containerPort: 9898}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: tenant-b
+  labels:
+    app: web
+    istio.io/global: "true"
+spec:
+  selector: {app: web}
+  ports: [{name: http, port: 80, targetPort: http, appProtocol: http}]

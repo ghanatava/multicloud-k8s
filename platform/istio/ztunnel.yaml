@@ -1,0 +1,6 @@
+multiCluster:
+  clusterName: ${CLUSTER}
+global:
+  network: ${ISTIO_NETWORK}
+resources:
+  requests: {cpu: 50m, memory: 64Mi}

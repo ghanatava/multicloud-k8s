@@ -1,0 +1,16 @@
+profile: ambient
+global:
+  meshID: mesh1
+  network: ${ISTIO_NETWORK}
+  multiCluster:
+    clusterName: ${CLUSTER}
+  waypoint:
+    resources:
+      requests: {cpu: 20m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 256Mi}    # counts towards the tenant's quota
+env:
+  # Both are needed for ambient across networks
+  AMBIENT_ENABLE_MULTI_NETWORK: "true"
+  AMBIENT_ENABLE_BAGGAGE: "true"
+resources:
+  requests: {cpu: 50m, memory: 128Mi}

@@ -1,0 +1,37 @@
+# Karmada control plane, installed on member2. Search, descheduler and the
+# estimator stay off to save memory. The metrics adapter is needed for autoscaling.
+components: ["metricsAdapter"]
+
+controllerManager:
+  featureGates:
+    PropagateDeps: true    # ConfigMaps and Secrets follow the workloads that use them
+    Failover: true
+  extraCommandArgs:
+    # Act on NoExecute taints by moving workloads away. Both this and the gate are off by default.
+    enable-no-execute-taint-eviction: "true"
+cfssl:
+  image:
+    tag: ${CFSSL_VERSION}
+kubectl:
+  image:
+    repository: alpine/k8s
+    tag: ${KUBECTL_IMAGE_TAG}
+
+apiServer:
+  image:
+    tag: ${KUBERNETES_VERSION}
+  serviceType: LoadBalancer
+
+etcd:
+  internal:
+    image:
+      tag: ${KARMADA_ETCD_VERSION}
+    # A volume instead of the default host path, so etcd can move between nodes on GKE
+    storageType: pvc
+    pvc:
+      storageClass: ${KARMADA_STORAGE_CLASS}
+      size: 2Gi
+
+kubeControllerManager:
+  image:
+    tag: ${KUBERNETES_VERSION}

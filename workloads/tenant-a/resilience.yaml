@@ -1,0 +1,58 @@
+---
+# A proxy in front of api that notices when a cluster stops answering. ztunnel, which carries the rest
+# of the traffic, only knows what each cluster last reported, and a dead cluster reports nothing.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: waypoint
+  namespace: tenant-a
+  labels: {istio.io/waypoint-for: service}
+spec:
+  gatewayClassName: istio-waypoint
+  infrastructure:
+    labels: {tenant: a}    # goes on the proxy's pod, which has to follow the tenant rules too
+  listeners:
+    - {name: mesh, port: 15008, protocol: HBONE}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: api
+  namespace: tenant-a
+spec:
+  host: api.tenant-a.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      # One failed call takes an endpoint out for 10 seconds, longer if it keeps failing
+      consecutive5xxErrors: 1
+      consecutiveGatewayErrors: 1
+      interval: 1s
+      baseEjectionTime: 10s
+      maxEjectionPercent: 100
+    loadBalancer:
+      simple: ROUND_ROBIN
+      # Outlier detection makes Istio prefer nearby replicas unless this is off. Off keeps the 70/30 split.
+      localityLbSetting: {enabled: false}
+---
+# A dead cluster does not refuse calls, it leaves them hanging. Give each attempt 300 ms and then try
+# another replica, so the caller gets an answer instead of an error. This is a VirtualService and not the
+# newer HTTPRoute, because HTTPRoute cannot say that a timed-out attempt should be retried.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: api
+  namespace: tenant-a
+spec:
+  hosts: [api.tenant-a.svc.cluster.local]
+  http:
+    # Only reads are repeated. A write that timed out may have worked, and repeating it could do it twice.
+    - match: [{method: {regex: GET|HEAD}}]
+      route: [{destination: {host: api.tenant-a.svc.cluster.local, port: {number: 80}}}]
+      timeout: 2s
+      retries:
+        attempts: 2
+        perTryTimeout: 300ms    # so a read that is always slower than this always fails
+        retryOn: gateway-error,reset,connect-failure,refused-stream
+    - route: [{destination: {host: api.tenant-a.svc.cluster.local, port: {number: 80}}}]
+      timeout: 2s
+      retries: {attempts: 0}

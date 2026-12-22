@@ -1,0 +1,53 @@
+---
+# Calls api about 10 times a second from member2 and prints one line per second:
+#   <unix time> member1=<answers> member2=<answers> errors=<failures>
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: loadgen, namespace: tenant-a}
+data:
+  run.sh: |
+    m1=0; m2=0; err=0; now=$(date +%s)
+    while true; do
+      # A new connection each time, because the mesh balances connections, not requests
+      case "$(curl -s -m 1 http://api/api/info)" in
+        *'"member1"'*) m1=$((m1 + 1)) ;;
+        *'"member2"'*) m2=$((m2 + 1)) ;;
+        *) err=$((err + 1)) ;;
+      esac
+      t=$(date +%s)
+      if [ "$t" != "$now" ]; then
+        echo "$now member1=$m1 member2=$m2 errors=$err"
+        m1=0; m2=0; err=0; now=$t
+      fi
+      sleep 0.08
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: tenant-a
+  labels: {app: loadgen}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: loadgen}
+  template:
+    metadata:
+      labels: {app: loadgen, tenant: a}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: loadgen
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          command: [sh, /scripts/run.sh]
+          env:
+            - name: CLUSTER
+              value: unknown
+          volumeMounts: [{name: scripts, mountPath: /scripts}]
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {cpu: 300m, memory: 64Mi}
+      volumes:
+        - name: scripts
+          configMap: {name: loadgen}

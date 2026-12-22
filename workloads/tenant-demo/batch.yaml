@@ -1,0 +1,40 @@
+# 10 completions, divided 7 and 3 between the clusters
+apiVersion: batch/v1
+kind: Job
+metadata: {name: count, namespace: tenant-demo}
+spec:
+  completions: 10
+  parallelism: 10
+  template:
+    metadata:
+      labels: {app: count, tenant: demo}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: count
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          command: [sh, -c, "echo done; sleep 2"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: tick, namespace: tenant-demo}
+spec:
+  schedule: "* * * * *"
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels: {app: tick, tenant: demo}
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: tick
+              image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+              command: [date]
+              resources:
+                requests: {cpu: 5m, memory: 8Mi}
+                limits: {cpu: 50m, memory: 32Mi}

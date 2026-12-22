@@ -1,0 +1,48 @@
+# Two replicas, spread so that each cluster has one
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: web, namespace: tenant-b}
+spec:
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment, name: web}
+  failover: {cluster: {purgeMode: Gracefully}}
+  placement:
+    clusterAffinity:
+      clusterNames: [member1, member2]
+    replicaScheduling:
+      replicaSchedulingType: Divided
+      replicaDivisionPreference: Weighted
+      weightPreference:
+        staticWeightList:
+          - targetCluster: {clusterNames: [member1]}
+            weight: 1
+          - targetCluster: {clusterNames: [member2]}
+            weight: 1
+---
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: web-service, namespace: tenant-b}
+spec:
+  resourceSelectors:
+    - {apiVersion: v1, kind: Service, name: web}
+  placement:
+    clusterTolerations: [{operator: Exists}]
+    clusterAffinity:
+      clusterNames: [member1, member2]
+---
+# Stamps each copy with the name of the cluster it lands on
+apiVersion: policy.karmada.io/v1alpha1
+kind: OverridePolicy
+metadata: {name: cluster-name, namespace: tenant-b}
+spec:
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment}
+  overrideRules:
+    - targetCluster: {clusterNames: [member1]}
+      overriders:
+        plaintext:
+          - {path: /spec/template/spec/containers/0/env/0/value, operator: replace, value: member1}
+    - targetCluster: {clusterNames: [member2]}
+      overriders:
+        plaintext:
+          - {path: /spec/template/spec/containers/0/env/0/value, operator: replace, value: member2}

@@ -1,0 +1,10 @@
+# member1 stands in for EKS
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: member1
+networking:
+  # Ranges must not overlap between the clusters
+  podSubnet: 10.10.0.0/16
+  serviceSubnet: 10.11.0.0/16
+nodes:
+  - role: control-plane

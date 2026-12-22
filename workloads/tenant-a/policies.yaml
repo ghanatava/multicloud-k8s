@@ -1,0 +1,82 @@
+# Where tenant A's workloads run
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: web, namespace: tenant-a}
+spec:
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment, name: web}
+    - {apiVersion: v1, kind: Service, name: web}
+  placement:
+    # Stays assigned while its cluster is down, and is there when it returns
+    clusterTolerations: [{operator: Exists}]
+    clusterAffinity:
+      clusterNames: [member1]
+---
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: api, namespace: tenant-a}
+spec:
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment, name: api}
+  # Without this, api would stay assigned to a cluster that is down
+  failover:
+    cluster:
+      purgeMode: Gracefully
+  placement:
+    clusterAffinity:
+      clusterNames: [member1, member2]
+    replicaScheduling:
+      replicaSchedulingType: Divided
+      replicaDivisionPreference: Weighted
+      weightPreference:
+        staticWeightList:
+          - targetCluster: {clusterNames: [member1]}
+            weight: 7
+          - targetCluster: {clusterNames: [member2]}
+            weight: 3
+---
+# The service goes to both clusters whole. Only replicas are divided.
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: api-service, namespace: tenant-a}
+spec:
+  resourceSelectors:
+    - {apiVersion: v1, kind: Service, name: api}
+    - {apiVersion: gateway.networking.k8s.io/v1, kind: Gateway, name: waypoint}
+    - {apiVersion: networking.istio.io/v1, kind: DestinationRule, name: api}
+    - {apiVersion: networking.istio.io/v1, kind: VirtualService, name: api}
+  placement:
+    # Stays assigned while its cluster is down, and is there when it returns
+    clusterTolerations: [{operator: Exists}]
+    clusterAffinity:
+      clusterNames: [member1, member2]
+---
+# Stamps each copy with the name of the cluster it lands on
+apiVersion: policy.karmada.io/v1alpha1
+kind: OverridePolicy
+metadata: {name: cluster-name, namespace: tenant-a}
+spec:
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment}
+  overrideRules:
+    - targetCluster: {clusterNames: [member1]}
+      overriders:
+        plaintext:
+          - {path: /spec/template/spec/containers/0/env/0/value, operator: replace, value: member1}
+    - targetCluster: {clusterNames: [member2]}
+      overriders:
+        plaintext:
+          - {path: /spec/template/spec/containers/0/env/0/value, operator: replace, value: member2}
+---
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata: {name: loadgen, namespace: tenant-a}
+spec:
+  resourceSelectors:
+    - {apiVersion: apps/v1, kind: Deployment, name: loadgen}
+    - {apiVersion: v1, kind: ConfigMap, name: loadgen}
+  placement:
+    # Stays assigned while its cluster is down, and is there when it returns
+    clusterTolerations: [{operator: Exists}]
+    clusterAffinity:
+      clusterNames: [member2]

@@ -1,0 +1,77 @@
+# Applied to Karmada, not to a cluster. Karmada stores these and creates the pods on the members.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: tenant-a
+  labels: {app: api}
+spec:
+  replicas: 10
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api, tenant: a}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          env:
+            - name: PODINFO_UI_MESSAGE
+              value: unknown    # replaced with the cluster's name by the override policy
+          ports: [{name: http, containerPort: 9898}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: tenant-a
+  labels:
+    app: api
+    istio.io/global: "true"          # one service across both clusters
+    istio.io/use-waypoint: waypoint  # calls go through the proxy in resilience.yaml
+spec:
+  selector: {app: api}
+  ports: [{name: http, port: 80, targetPort: http, appProtocol: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: tenant-a
+  labels: {app: web}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web, tenant: a}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          # A POST to web's /api/echo calls this address and reports whether it worked
+          command: ["./podinfo", "--port=9898", "--backend-url=http://api/env"]
+          env:
+            - name: PODINFO_UI_MESSAGE
+              value: unknown
+          ports: [{name: http, containerPort: 9898}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: tenant-a
+  labels: {app: web}
+spec:
+  selector: {app: web}
+  ports: [{name: http, port: 80, targetPort: http, appProtocol: http}]

@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Service
+metadata: {name: store, namespace: tenant-demo}
+spec:
+  clusterIP: None
+  selector: {app: store}
+  ports: [{name: http, port: 9898}]
+---
+# Each cluster gets its own copy with its own volume. Data is not shared between them.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: store, namespace: tenant-demo}
+spec:
+  serviceName: store
+  replicas: 1
+  selector:
+    matchLabels: {app: store}
+  template:
+    metadata:
+      labels: {app: store, tenant: demo}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          readinessProbe: {httpGet: {path: /readyz, port: 9898}, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /data}]
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+      securityContext: {fsGroup: 1000}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 100Mi}}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: agent, namespace: tenant-demo}
+spec:
+  selector:
+    matchLabels: {app: agent}
+  template:
+    metadata:
+      labels: {app: agent, tenant: demo}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:${PODINFO_VERSION}
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 64Mi}
